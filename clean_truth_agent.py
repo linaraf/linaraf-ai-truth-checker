@@ -3,7 +3,9 @@ import re
 import gzip
 import html
 import json
+import time
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlparse, urlencode
 from urllib.request import Request, urlopen
@@ -45,6 +47,10 @@ ECFR_API = "https://www.ecfr.gov/api/versioner/v1"
 FEDERAL_REGISTER_API = "https://www.federalregister.gov/api/v1/documents.json"
 # One retry with a longer timeout: first attempt 30s, second 90s.
 HTTP_TIMEOUTS = (30, 90)
+# HTTP 429: wait for Retry-After before the retry, or this default if the header is
+# missing or unreadable. Waits are capped so a run can't stall for long.
+DEFAULT_RETRY_AFTER = 10
+MAX_RETRY_AFTER = 60
 MAX_ECFR_CHARS = 20000
 MAX_FR_DOCS_PER_PART = 3
 CFR_QUERY_PATTERN = re.compile(
@@ -101,9 +107,9 @@ def is_cornell_lii(url: str) -> bool:
 
 
 def is_primary_source(url: str) -> bool:
-    """True for any .gov host or law.cornell.edu (including subdomains)."""
+    """True only for .gov hosts. Cornell LII is a reliable secondary copy, not primary."""
     host = (urlparse(url).hostname or "").lower().rstrip(".")
-    return host.endswith(".gov") or host == "law.cornell.edu" or host.endswith(".law.cornell.edu")
+    return host.endswith(".gov")
 
 
 def extract_statutory_citations(text: str) -> list:
@@ -179,18 +185,50 @@ def describe_error(exc: Exception) -> str:
 
 
 def is_retryable(exc: Exception) -> bool:
-    """Timeouts, connection problems and HTTP 5xx are retried; HTTP 4xx is not."""
+    """Timeouts, connection problems, HTTP 429 and HTTP 5xx are retried; other HTTP 4xx is not."""
     if isinstance(exc, HTTPError):
-        return exc.code >= 500
+        return exc.code == 429 or exc.code >= 500
     return isinstance(exc, (TimeoutError, URLError, ConnectionError, HTTPException))
+
+
+def retry_wait(exc: Exception) -> tuple:
+    """Seconds to wait before retrying, and a note on where that number came from.
+
+    Honors Retry-After (seconds or an HTTP date) when present; HTTP 429 without a
+    usable header waits DEFAULT_RETRY_AFTER. Other errors retry immediately.
+    """
+    if not isinstance(exc, HTTPError):
+        return 0, ""
+    header = exc.headers.get("Retry-After") if exc.headers else None
+    wait = None
+    if header:
+        header = header.strip()
+        if header.isdigit():
+            wait = int(header)
+        else:
+            try:
+                wait = max(0, int((parsedate_to_datetime(header) - datetime.now(timezone.utc)).total_seconds()))
+            except (TypeError, ValueError):
+                wait = None
+    if wait is None:
+        if exc.code != 429:
+            return 0, ""
+        wait, source = DEFAULT_RETRY_AFTER, "no usable Retry-After header, default wait"
+    else:
+        source = f"Retry-After: {header}"
+    if wait > MAX_RETRY_AFTER:
+        return MAX_RETRY_AFTER, f"{source}, capped at {MAX_RETRY_AFTER}s"
+    return wait, source
 
 
 def http_get(url: str, params: dict = None) -> bytes:
     """GET with gzip support (eCFR refuses uncompressed responses).
 
     Tries once per entry in HTTP_TIMEOUTS (30s, then a 90s retry). Timeouts,
-    connection errors and HTTP 5xx (e.g. 503) are retried; HTTP 4xx is not.
-    Every failed attempt is logged with its status code or error.
+    connection errors, HTTP 429 and HTTP 5xx (e.g. 503) are retried; other HTTP 4xx
+    is not. Before a retry it waits for Retry-After when the server sends one (429
+    without it waits DEFAULT_RETRY_AFTER). Every failed attempt is logged with its
+    status code or error, and any wait.
     """
     if params:
         url = f"{url}?{urlencode(params, doseq=True)}"
@@ -204,8 +242,9 @@ def http_get(url: str, params: dict = None) -> bytes:
                 return body
         except Exception as exc:
             retry = is_retryable(exc) and attempt < len(HTTP_TIMEOUTS)
+            wait, wait_source = retry_wait(exc) if retry else (0, "")
             if retry:
-                outcome = "retrying"
+                outcome = f"retrying after {wait}s ({wait_source})" if wait else "retrying"
             elif not is_retryable(exc):
                 outcome = "not retryable"
             else:
@@ -216,6 +255,8 @@ def http_get(url: str, params: dict = None) -> bytes:
             )
             if not retry:
                 raise
+            if wait:
+                time.sleep(wait)
 
 
 def cfr_citations_in_query(query: str) -> list:
@@ -403,13 +444,17 @@ def draft_with_gemini(messages: list) -> str:
 def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
     """Runs the verification loop and applies the primary-lookup rule.
 
-    If any cited section's eCFR fetch failed, the status is always
-    NOT VERIFIED – PRIMARY LOOKUP FAILED, whatever the audit said: an answer is
-    never labelled VERIFIED when a primary fetch failed.
+    If any cited section's eCFR fetch failed, the status starts with
+    NOT VERIFIED – PRIMARY LOOKUP FAILED: an answer is never labelled VERIFIED when
+    a primary fetch failed. If the answer would also be NEEDS REVIEW, both are
+    shown ("NOT VERIFIED – PRIMARY LOOKUP FAILED | NEEDS REVIEW").
     """
     result = run_verification_loop(user_request, max_retries)
     if result.get("failed_lookups"):
-        result["status"] = STATUS_PRIMARY_LOOKUP_FAILED
+        if result["status"] == STATUS_NEEDS_REVIEW:
+            result["status"] = f"{STATUS_PRIMARY_LOOKUP_FAILED} | {STATUS_NEEDS_REVIEW}"
+        else:
+            result["status"] = STATUS_PRIMARY_LOOKUP_FAILED
     return result
 
 
@@ -418,8 +463,8 @@ def run_verification_loop(user_request: str, max_retries: int = 2) -> dict:
 
     Returns {"answer", "status", "review_reason", "sources", "failed_lookups"}. When the
     Claude audit passes AND the draft actually answers the request, status is
-    VERIFIED (PRIMARY SOURCE) if at least one supporting source is .gov or
-    law.cornell.edu, otherwise VERIFIED (SECONDARY SOURCES ONLY). It is
+    VERIFIED (PRIMARY SOURCE) if at least one supporting source is .gov
+    (Cornell LII counts as secondary), otherwise VERIFIED (SECONDARY SOURCES ONLY). It is
     NEEDS REVIEW when sources are missing, the audit never passed
     (unsupported or conflicting claims), or the draft is accurate but does not
     resolve the request. generate_verified_response overrides all of these when a
