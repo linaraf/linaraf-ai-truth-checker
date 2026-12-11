@@ -1,21 +1,26 @@
-1. **Verification Status:** VERIFIED
-2. **Audited Query:** What is the current federal statutory civil penalty range (minimum and maximum per violation, as adjusted for inflation) for Form I-9 paperwork violations? Cite 8 U.S.C. 1324a(e)(5), 8 CFR 274a.10, and the most recent DOJ/DHS civil monetary penalty inflation adjustment (28 CFR 85.5 / 8 CFR 280.53).
-3. **Timestamp (UTC):** 2026-12-11T02:13:50Z
+1. **Verification Status:** VERIFIED (PRIMARY SOURCE)
+2. **Audited Query:** Verify the current federal statutory penalty range for Form I-9 paperwork violations under 8 CFR 274a.10 and 28 CFR 85.5.
+3. **Timestamp (UTC):** 2026-12-11T02:18:17Z
 4. **Primary Sources & URLs:**
 
-- [Myers Immigration Law](https://myersimmigration.com/i-9-fine-reduction) — https://myersimmigration.com/i-9-fine-reduction
-  - Statutory citations: 8 C.F.R. § 274a.10
-- [Form I-9 Enforcement Update: ICE's New Framework for Assessing Substantive Violations and Technical Errors | Masuda Funai](https://www.masudafunai.com/articles/form-i-9-enforcement-update-ices-new-framework-for-assessing-substantive-violations-and-technical-errors) — https://www.masudafunai.com/articles/form-i-9-enforcement-update-ices-new-framework-for-assessing-substantive-violations-and-technical-errors
-  - Statutory citations: 8 U.S.C. § 1324a(e)(5); 8 C.F.R. § 274a.10(b)(ii)(A); 8 C.F.R. § 274a.10(b)(ii)(B-C)
-- [New ICE I-9 Penalty Rules Impact Employers | Whiteford](https://www.whitefordlaw.com/news-events/employment-law-update-ice-significantly-modifies-i-9-penalties) — https://www.whitefordlaw.com/news-events/employment-law-update-ice-significantly-modifies-i-9-penalties
-  - Statutory citations: 8 C.F.R. § 274a.10(b)(2)
-- [I-9 Compliance Software: What Errors It Prevents (2026)](https://www.i-9intelligence.com/articles/mitigating-risk-i-9-compliance-software-what-every-employer-should-know) — https://www.i-9intelligence.com/articles/mitigating-risk-i-9-compliance-software-what-every-employer-should-know
-  - Statutory citations: 8 U.S.C. 1324a(e)(5); 8 U.S.C. 1324a(e)(4)(A)(i); 8 U.S.C. 1324a(e)(4)(A)(ii); 8 U.S.C. 1324a(e)(4)(A)(iii); 28 CFR 85.5
-- [I-9 Penalty Amounts 2026: $288 to $28,619 Per Violation](https://www.i-9intelligence.com/articles/i-9-penalties-2026) — https://www.i-9intelligence.com/articles/i-9-penalties-2026
-  - Statutory citations: 8 CFR § 274a.10
+- [United States v. Psychosomatic Fitness LLC](https://www.justice.gov/eoir/page/file/1401116/dl?inline=) — https://www.justice.gov/eoir/page/file/1401116/dl?inline= (Official)
+  - Statutory citations: 8 C.F.R. § 274a.10(b)(2); 28 C.F.R. § 85.5; §274a.2(b)(2)(i)(A)
+- [United States v. Cityproof Corp.](https://www.justice.gov/eoir/page/file/1538781/dl?inline=) — https://www.justice.gov/eoir/page/file/1538781/dl?inline= (Official)
+  - Statutory citations: 8 C.F.R. § 274a.10(b)(2); 28 C.F.R. § 85.5
+- [United States v. Bazan's Enterprises, Inc. d/b/a Taco Ole Edinburg](https://www.justice.gov/eoir/page/file/1460386/dl?inline=) — https://www.justice.gov/eoir/page/file/1460386/dl?inline= (Official)
+  - Statutory citations: 8 U.S.C. § 1324a(e)(5); 8 U.S.C. § 1324a(e)(4); 8 C.F.R. § 274a.2(b)(2)(ii); 8 C.F.R. § 274a.10(b)(2); 28 C.F.R. § 85.5; 28 C.F.R. § 85.5); 8 C.F.R. § 274a.10(b)(1)(ii)(A)
+- [Form I-9 Inspection Under Immigration and Nationality Act § 274A | ICE](https://www.ice.gov/factsheets/i9-inspection) — https://www.ice.gov/factsheets/i9-inspection (Official)
+  - Statutory citations: 8 U.S.C. § 1324a(e)(5); 8 C.F.R. § 274a.10; Nationality Act § 274A
+- [11.8 Penalties for Prohibited Practices | USCIS](https://www.uscis.gov/i-9-central/form-i-9-resources/handbook-for-employers-m-274/110-unlawful-discrimination-and-penalties-for-prohibited-practices/118-penalties-for-prohibited-practices) — https://www.uscis.gov/i-9-central/form-i-9-resources/handbook-for-employers-m-274/110-unlawful-discrimination-and-penalties-for-prohibited-practices/118-penalties-for-prohibited-practices (Official)
 
 ---
 
-The current civil penalty range for Form I-9 paperwork violations, as adjusted for inflation, is a minimum of **$288** and a maximum of **$2,861** per violation or form.
+The current federal penalty range for Form I-9 paperwork violations under 8 C.F.R. § 274a.10 and 28 C.F.R. § 85.5 cannot be verified from the provided sources. According to the ICE fact sheet, statutory minimum and maximum civil penalty amounts under the Federal Civil Penalties Inflation Adjustment Act Improvements Act of 2015 are subject to annual adjustment, and readers must check the current Federal Register for the most updated figures. None of the provided sources contain current Federal Register amounts or penalty ranges for assessments after June 2020.
 
-Under the statutory framework of **8 U.S.C. § 1324a(e)(5)**, civil penalties are assessed for paperwork violations. These amounts are periodically adjusted for inflation by the Department of Homeland Security and the Department of Justice pursuant to the Federal Civil Penalties Inflation Adjustment Act, as codified and reflected in **8 C.F.R. § 274a.10** (including **8 C.F.R. § 274a.10(b)(2)**) and the civil penalty schedule in **28 CFR 85.5**.
+The provided sources only verify the following historical penalty ranges for Form I-9 paperwork violations, which depend on both the date of the violation and the date of assessment (the date the government serves the Notice of Intent to Fine):
+
+For violations occurring before September 29, 1999, the minimum penalty is $100 and the maximum is $1,000.
+
+For violations occurring between September 30, 1999, and November 2, 2015, the minimum penalty is $110 and the maximum is $1,100 under 8 C.F.R. § 274a.10(b)(2).
+
+For violations occurring after November 2, 2015, the adjusted ranges under 28 C.F.R. § 85.5 apply. For penalties assessed between January 2018 and June 2020 (cited in the OCAHO decisions as January 29 or 30, 2018, through June 16 or 19, 2020, under the January 29, 2018 inflation adjustment), the minimum penalty is $224 and the maximum is $2,236.
