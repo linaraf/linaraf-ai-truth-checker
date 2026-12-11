@@ -2,9 +2,11 @@ import os
 import json
 from pathlib import Path
 from pydantic import BaseModel, Field
+import litellm
 from litellm import completion
 from tavily import TavilyClient
 
+litellm.drop_params = True
 tavily = TavilyClient(api_key=os.environ["TAVILY_API_KEY"])
 
 INBOX_FILE = Path("inbox/request.txt")
@@ -84,7 +86,6 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> str:
                 },
             ],
             response_format=AuditDecision,
-            temperature=0.0,
         ).choices[0].message.content
 
         decision = json.loads(audit_raw)
