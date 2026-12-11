@@ -31,6 +31,16 @@ def search_live_evidence(query: str) -> str:
     return "\n\n---\n\n".join(snippets)
 
 
+def draft_with_gemini(messages: list) -> str:
+    """Calls Gemini 4 Hydrogen with automatic retries and fallback to Gemini 3.8 Flash on 503 spikes."""
+    return completion(
+        model="gemini/gemini-4-hydrogen",
+        fallbacks=["gemini/gemini-3.8-flash"],
+        num_retries=2,
+        messages=messages,
+    ).choices[0].message.content
+
+
 def generate_verified_response(user_request: str, max_retries: int = 2) -> str:
     evidence = search_live_evidence(user_request)
 
@@ -43,7 +53,7 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> str:
             "content": (
                 "Answer or verify the user's request clearly and directly using ONLY the provided SOURCES. "
                 "Do not add outside facts from memory. Do not output annotations, tags, or brackets—write "
-                "clean, natural prose."
+                "clean, natural prose. Be strictly deterministic and factual."
             ),
         },
         {
@@ -52,15 +62,12 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> str:
         },
     ]
 
-    draft = completion(
-        model="gemini/gemini-4-hydrogen",
-        messages=draft_messages,
-        temperature=0.0,
-    ).choices[0].message.content
+    draft = draft_with_gemini(draft_messages)
 
     for _ in range(max_retries):
         audit_raw = completion(
             model="anthropic/claude-sonnet-5-5",
+            num_retries=2,
             messages=[
                 {
                     "role": "system",
@@ -97,11 +104,7 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> str:
             }
         )
 
-        draft = completion(
-            model="gemini/gemini-4-hydrogen",
-            messages=draft_messages,
-            temperature=0.0,
-        ).choices[0].message.content
+        draft = draft_with_gemini(draft_messages)
 
     return draft
 
