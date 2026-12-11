@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse, urlencode
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from http.client import HTTPException
 from pydantic import BaseModel, Field
 import litellm
 from litellm import completion
@@ -21,7 +23,7 @@ OUTPUT_FILE = OUTPUT_DIR / "latest.md"
 
 STATUS_VERIFIED_PRIMARY = "VERIFIED (PRIMARY SOURCE)"
 STATUS_VERIFIED_SECONDARY = "VERIFIED (SECONDARY SOURCES ONLY)"
-STATUS_VERIFIED_LOOKUP_FAILED = "VERIFIED (PRIMARY LOOKUP FAILED)"
+STATUS_PRIMARY_LOOKUP_FAILED = "NOT VERIFIED – PRIMARY LOOKUP FAILED"
 STATUS_NEEDS_REVIEW = "NEEDS REVIEW"
 
 # Official domains searched first. Tavily matches subdomains (e.g. www.uscis.gov).
@@ -93,6 +95,11 @@ class AuditDecision(BaseModel):
     )
 
 
+def is_cornell_lii(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
+    return host == "law.cornell.edu" or host.endswith(".law.cornell.edu")
+
+
 def is_primary_source(url: str) -> bool:
     """True for any .gov host or law.cornell.edu (including subdomains)."""
     host = (urlparse(url).hostname or "").lower().rstrip(".")
@@ -110,6 +117,14 @@ def extract_statutory_citations(text: str) -> list:
     return found
 
 
+# Bare section citations in a question, e.g. "1324a(e)(5)" or "274a.10" with no
+# "8 U.S.C." / "8 CFR" in front. Needs a letter suffix or a subsection so plain
+# numbers, dollar amounts and dates are not picked up.
+BARE_CITATION_PATTERN = re.compile(
+    r"(?<![\w.§$,])(\d+[a-z]+(?:\.\d+[a-z]?)?" + _SUBSECTIONS + r"|\d+(?:\.\d+)?(?:\([0-9A-Za-z]+\))+)(?![\w])"
+)
+
+
 def normalize_citation(citation: str) -> str:
     """'8 U.S.C. § 1324a(e)(5)' -> '8usc1324a(e)(5)'; '28 C.F.R. 85.5' -> '28cfr85.5'."""
     c = re.sub(r"U\.?\s?S\.?\s?C\.?(?:A\.?)?", "usc", citation)
@@ -117,28 +132,65 @@ def normalize_citation(citation: str) -> str:
     return re.sub(r"[\s§]", "", c).lower().rstrip(".")
 
 
-def citation_matches(citation: str, query_cites: list) -> bool:
-    """True if the citation is one the query names, or a subsection of one."""
+def _same_or_subsection(c: str, q: str) -> bool:
+    return c == q or (c.startswith(q) and c[len(q)] == "(")
+
+
+def citation_matches(citation: str, query_cites: list, bare_cites: list = ()) -> bool:
+    """True if the citation is one the query names, or a subsection of one.
+
+    Full query citations ("8usc1324a(e)(5)") must match title and code; bare ones
+    ("1324a(e)(5)") match the section part of any U.S.C. or CFR citation.
+    """
     c = normalize_citation(citation)
-    return any(c == q or (c.startswith(q) and c[len(q)] == "(") for q in query_cites)
+    if any(_same_or_subsection(c, q) for q in query_cites):
+        return True
+    section = re.sub(r"^\d+(usc|cfr)", "", c)
+    return section != c and any(_same_or_subsection(section, b) for b in bare_cites)
+
+
+def query_citations(query: str) -> tuple:
+    """(full, bare) normalized citations named in the query."""
+    full = [normalize_citation(c) for c in extract_statutory_citations(query)]
+    full = [q for q in full if re.match(r"\d+(usc|cfr)", q)]
+    bare = []
+    for m in BARE_CITATION_PATTERN.finditer(query):
+        b = m.group(1).lower()
+        if b not in bare:
+            bare.append(b)
+    return full, bare
 
 
 def relevant_citations(citations: list, query: str) -> list:
-    """Keeps only citations the query names (and their subsections).
-
-    A query that names no U.S.C. or CFR citations keeps the full list.
+    """Keeps only citations the query names (and their subsections), with or
+    without "8 U.S.C." / "8 CFR" in front. A query that names none keeps the full list.
     """
-    query_cites = [normalize_citation(c) for c in extract_statutory_citations(query)]
-    query_cites = [q for q in query_cites if re.match(r"\d+(usc|cfr)", q)]
-    if not query_cites:
+    full, bare = query_citations(query)
+    if not full and not bare:
         return citations
-    return [c for c in citations if citation_matches(c, query_cites)]
+    return [c for c in citations if citation_matches(c, full, bare)]
+
+
+def describe_error(exc: Exception) -> str:
+    """'HTTP 503 Service Unavailable' for HTTP errors, otherwise the exception repr."""
+    if isinstance(exc, HTTPError):
+        return f"HTTP {exc.code} {exc.reason}"
+    return repr(exc)
+
+
+def is_retryable(exc: Exception) -> bool:
+    """Timeouts, connection problems and HTTP 5xx are retried; HTTP 4xx is not."""
+    if isinstance(exc, HTTPError):
+        return exc.code >= 500
+    return isinstance(exc, (TimeoutError, URLError, ConnectionError, HTTPException))
 
 
 def http_get(url: str, params: dict = None) -> bytes:
     """GET with gzip support (eCFR refuses uncompressed responses).
 
-    Tries once per entry in HTTP_TIMEOUTS (30s, then a 90s retry) and logs each failure.
+    Tries once per entry in HTTP_TIMEOUTS (30s, then a 90s retry). Timeouts,
+    connection errors and HTTP 5xx (e.g. 503) are retried; HTTP 4xx is not.
+    Every failed attempt is logged with its status code or error.
     """
     if params:
         url = f"{url}?{urlencode(params, doseq=True)}"
@@ -151,8 +203,18 @@ def http_get(url: str, params: dict = None) -> bytes:
                     body = gzip.decompress(body)
                 return body
         except Exception as exc:
-            log_lookup(f"attempt {attempt}/{len(HTTP_TIMEOUTS)} ({timeout}s timeout) failed for {url}: {exc!r}")
-            if attempt == len(HTTP_TIMEOUTS):
+            retry = is_retryable(exc) and attempt < len(HTTP_TIMEOUTS)
+            if retry:
+                outcome = "retrying"
+            elif not is_retryable(exc):
+                outcome = "not retryable"
+            else:
+                outcome = "no retries left"
+            log_lookup(
+                f"attempt {attempt}/{len(HTTP_TIMEOUTS)} ({timeout}s timeout) failed for {url}: "
+                f"{describe_error(exc)}; {outcome}"
+            )
+            if not retry:
                 raise
 
 
@@ -191,7 +253,7 @@ def fetch_ecfr_section(title: str, section: str) -> dict:
         )["content_versions"]
         amended = max(v["amendment_date"] for v in versions) if versions else None
     except Exception as exc:
-        log_lookup(f"could not read amendment date for {title} CFR {section}: {exc!r}")
+        log_lookup(f"could not read amendment date for {title} CFR {section}: {describe_error(exc)}")
 
     dated = f"up to date as of {as_of}" + (f"; section last amended {amended}" if amended else "")
     return {
@@ -243,9 +305,8 @@ def fetch_official_regulations(query: str) -> tuple:
                 results.append(doc)
                 log_lookup(f"OK {doc['title']}")
             except Exception as exc:
-                failed.append({"title": title, "section": section, "error": repr(exc)})
-                log_lookup(f"PRIMARY LOOKUP FAILED: eCFR {title} CFR {section} after "
-                           f"{len(HTTP_TIMEOUTS)} attempts: {exc!r}")
+                failed.append({"title": title, "section": section, "error": describe_error(exc)})
+                log_lookup(f"PRIMARY LOOKUP FAILED: eCFR {title} CFR {section}: {describe_error(exc)}")
         if not part.isdigit():
             # The Federal Register API only accepts numeric parts (e.g. rejects 8 CFR 274a);
             # dropping the letter would query a different part.
@@ -256,7 +317,7 @@ def fetch_official_regulations(query: str) -> tuple:
             results.extend(rules)
             log_lookup(f"OK Federal Register {title} CFR part {part}: {len(rules)} final rule(s)")
         except Exception as exc:
-            log_lookup(f"Federal Register lookup failed for {title} CFR part {part}: {exc!r}")
+            log_lookup(f"Federal Register lookup failed for {title} CFR part {part}: {describe_error(exc)}")
     return results, failed
 
 
@@ -340,16 +401,29 @@ def draft_with_gemini(messages: list) -> str:
 
 
 def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
+    """Runs the verification loop and applies the primary-lookup rule.
+
+    If any cited section's eCFR fetch failed, the status is always
+    NOT VERIFIED – PRIMARY LOOKUP FAILED, whatever the audit said: an answer is
+    never labelled VERIFIED when a primary fetch failed.
+    """
+    result = run_verification_loop(user_request, max_retries)
+    if result.get("failed_lookups"):
+        result["status"] = STATUS_PRIMARY_LOOKUP_FAILED
+    return result
+
+
+def run_verification_loop(user_request: str, max_retries: int = 2) -> dict:
     """Runs the Tavily -> Gemini draft -> Claude audit loop.
 
     Returns {"answer", "status", "review_reason", "sources", "failed_lookups"}. When the
     Claude audit passes AND the draft actually answers the request, status is
-    VERIFIED (PRIMARY LOOKUP FAILED) if any cited section's eCFR fetch failed,
-    else VERIFIED (PRIMARY SOURCE) if at least one supporting source is .gov or
+    VERIFIED (PRIMARY SOURCE) if at least one supporting source is .gov or
     law.cornell.edu, otherwise VERIFIED (SECONDARY SOURCES ONLY). It is
     NEEDS REVIEW when sources are missing, the audit never passed
     (unsupported or conflicting claims), or the draft is accurate but does not
-    resolve the request.
+    resolve the request. generate_verified_response overrides all of these when a
+    primary lookup failed.
     """
     evidence, sources, failed = search_live_evidence(user_request)
 
@@ -420,7 +494,7 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
                 }
             return {
                 "answer": draft,
-                "status": verified_status(decision.get("supporting_urls") or [], sources, failed),
+                "status": verified_status(decision.get("supporting_urls") or [], sources),
                 "review_reason": "",
                 "sources": sources,
                 "failed_lookups": failed,
@@ -451,15 +525,12 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
     }
 
 
-def verified_status(supporting_urls: list, sources: list, failed: list) -> str:
+def verified_status(supporting_urls: list, sources: list) -> str:
     """Picks the VERIFIED label from the sources the audit said support the answer.
 
-    PRIMARY SOURCE is never given while a cited section's eCFR fetch failed.
     Only URLs that were actually in the evidence count. If the audit named none
     that match, all evidence sources are used, since the audit passed against them.
     """
-    if failed:
-        return STATUS_VERIFIED_LOOKUP_FAILED
     primary_by_url = {s["url"]: s["primary"] for s in sources}
     supporting = [u for u in supporting_urls if u in primary_by_url] or list(primary_by_url)
     if any(primary_by_url[u] for u in supporting):
@@ -474,6 +545,8 @@ def format_sources(sources: list) -> str:
     for s in sources:
         if s.get("copy_of_failed"):
             tag = f"Copy found by search; primary lookup of {s['copy_of_failed']} failed"
+        elif is_cornell_lii(s["url"]):
+            tag = "Reliable secondary copy"
         else:
             tag = "Official" if s.get("primary") else "Secondary"
         line = f"- [{s['title']}]({s['url']}) — {s['url']} ({tag})"
