@@ -3,6 +3,7 @@ import re
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 import litellm
 from litellm import completion
@@ -15,8 +16,23 @@ INBOX_FILE = Path("inbox/request.txt")
 OUTPUT_DIR = Path("verified-answers")
 OUTPUT_FILE = OUTPUT_DIR / "latest.md"
 
-STATUS_VERIFIED = "VERIFIED"
+STATUS_VERIFIED_PRIMARY = "VERIFIED (PRIMARY SOURCE)"
+STATUS_VERIFIED_SECONDARY = "VERIFIED (SECONDARY SOURCES ONLY)"
 STATUS_NEEDS_REVIEW = "NEEDS REVIEW"
+
+# Official domains searched first. Tavily matches subdomains (e.g. www.uscis.gov).
+PRIMARY_DOMAINS = [
+    "uscis.gov",
+    "ecfr.gov",
+    "federalregister.gov",
+    "justice.gov",
+    "dol.gov",
+    "ice.gov",
+    "eeoc.gov",
+    "law.cornell.edu",
+]
+MIN_PRIMARY_RESULTS = 2
+MAX_RESULTS = 5
 
 # Common statutory / regulatory citation shapes found in source snippets, e.g.
 # "29 U.S.C. § 207", "29 C.F.R. 541.100", "Cal. Lab. Code § 226.7", "Section 12(b)", "Pub. L. 117-328".
@@ -36,6 +52,18 @@ class AuditDecision(BaseModel):
     correction_instructions: str = Field(
         description="Exact fixes or deletions required if passed is False. Empty string if True."
     )
+    supporting_urls: list[str] = Field(
+        description=(
+            "Exact SOURCE URLs (as given in the SOURCES block) whose content directly supports "
+            "the DRAFT's claims. Empty list if none."
+        )
+    )
+
+
+def is_primary_source(url: str) -> bool:
+    """True for any .gov host or law.cornell.edu (including subdomains)."""
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
+    return host.endswith(".gov") or host == "law.cornell.edu" or host.endswith(".law.cornell.edu")
 
 
 def extract_statutory_citations(text: str) -> list:
@@ -50,13 +78,31 @@ def extract_statutory_citations(text: str) -> list:
 
 
 def search_live_evidence(query: str) -> tuple:
-    """Fetches grounded snippets from the live web.
+    """Fetches grounded snippets from the live web, official sources first.
+
+    1. Searches only PRIMARY_DOMAINS.
+    2. Only if that returns fewer than MIN_PRIMARY_RESULTS, runs an unrestricted
+       fallback search and appends its results (de-duplicated by URL) after the
+       primary ones.
 
     Returns (evidence_text, sources) where sources is a list of
-    {"title", "url", "citations"} dicts taken directly from Tavily results.
+    {"title", "url", "citations", "primary"} dicts taken directly from Tavily results.
     """
-    results = tavily.search(query=query[:400], search_depth="advanced", max_results=5)
-    raw_results = results.get("results", [])
+    primary = tavily.search(
+        query=query[:400],
+        search_depth="advanced",
+        include_domains=PRIMARY_DOMAINS,
+        max_results=MAX_RESULTS,
+    )
+    raw_results = list(primary.get("results", []))
+
+    if len(raw_results) < MIN_PRIMARY_RESULTS:
+        fallback = tavily.search(query=query[:400], search_depth="advanced", max_results=MAX_RESULTS)
+        seen = {r.get("url") for r in raw_results}
+        for r in fallback.get("results", []):
+            if r.get("url") not in seen:
+                raw_results.append(r)
+                seen.add(r.get("url"))
     snippets = [
         f"SOURCE ({r['url']}):\n{r['content']}"
         for r in raw_results
@@ -68,6 +114,7 @@ def search_live_evidence(query: str) -> tuple:
             "citations": extract_statutory_citations(
                 f"{r.get('title') or ''}\n{r.get('content') or ''}"
             ),
+            "primary": is_primary_source(r.get("url", "")),
         }
         for r in raw_results
     ]
@@ -87,9 +134,11 @@ def draft_with_gemini(messages: list) -> str:
 def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
     """Runs the Tavily -> Gemini draft -> Claude audit loop.
 
-    Returns {"answer", "status", "sources"}. Status is VERIFIED only when the
-    Claude audit passed; it is NEEDS REVIEW when sources are missing or the
-    audit never passed (unsupported or conflicting claims).
+    Returns {"answer", "status", "sources"}. When the Claude audit passes, status
+    is VERIFIED (PRIMARY SOURCE) if at least one supporting source is .gov or
+    law.cornell.edu, otherwise VERIFIED (SECONDARY SOURCES ONLY). It is
+    NEEDS REVIEW when sources are missing or the audit never passed
+    (unsupported or conflicting claims).
     """
     evidence, sources = search_live_evidence(user_request)
 
@@ -128,7 +177,8 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
                         "You are a strict silent fact-checker. Compare the DRAFT against the SOURCES. "
                         "Set passed=True ONLY if every factual claim in the DRAFT is directly supported "
                         "by the SOURCES. If any detail is unsupported, exaggerated, or contradicted, set "
-                        "passed=False and specify what must be fixed or removed."
+                        "passed=False and specify what must be fixed or removed. In supporting_urls, list "
+                        "the exact SOURCE URLs whose content directly supports the DRAFT's claims."
                     ),
                 },
                 {
@@ -141,7 +191,11 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
 
         decision = json.loads(audit_raw)
         if decision["passed"]:
-            return {"answer": draft, "status": STATUS_VERIFIED, "sources": sources}
+            return {
+                "answer": draft,
+                "status": verified_status(decision.get("supporting_urls") or [], sources),
+                "sources": sources,
+            }
 
         draft_messages.append({"role": "assistant", "content": draft})
         draft_messages.append(
@@ -162,12 +216,26 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
     return {"answer": draft, "status": STATUS_NEEDS_REVIEW, "sources": sources}
 
 
+def verified_status(supporting_urls: list, sources: list) -> str:
+    """Picks the VERIFIED label from the sources the audit said support the answer.
+
+    Only URLs that were actually in the evidence count. If the audit named none
+    that match, all evidence sources are used, since the audit passed against them.
+    """
+    known = {s["url"] for s in sources}
+    supporting = [u for u in supporting_urls if u in known] or list(known)
+    if any(is_primary_source(u) for u in supporting):
+        return STATUS_VERIFIED_PRIMARY
+    return STATUS_VERIFIED_SECONDARY
+
+
 def format_sources(sources: list) -> str:
     if not sources:
         return "- None returned by Tavily."
     lines = []
     for s in sources:
-        line = f"- [{s['title']}]({s['url']}) — {s['url']}"
+        tag = "Official" if s.get("primary") else "Secondary"
+        line = f"- [{s['title']}]({s['url']}) — {s['url']} ({tag})"
         if s["citations"]:
             line += f"\n  - Statutory citations: {'; '.join(s['citations'])}"
         lines.append(line)
