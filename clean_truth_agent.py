@@ -1,5 +1,7 @@
 import os
+import re
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from pydantic import BaseModel, Field
 import litellm
@@ -13,6 +15,19 @@ INBOX_FILE = Path("inbox/request.txt")
 OUTPUT_DIR = Path("verified-answers")
 OUTPUT_FILE = OUTPUT_DIR / "latest.md"
 
+STATUS_VERIFIED = "VERIFIED"
+STATUS_NEEDS_REVIEW = "NEEDS REVIEW"
+
+# Common statutory / regulatory citation shapes found in source snippets, e.g.
+# "29 U.S.C. § 207", "29 C.F.R. 541.100", "Cal. Lab. Code § 226.7", "Section 12(b)", "Pub. L. 117-328".
+STATUTE_PATTERNS = [
+    re.compile(r"\b\d+\s+U\.?\s?S\.?\s?C\.?(?:A\.?)?\s*§*\s*\d+[\w.\-()]*"),
+    re.compile(r"\b\d+\s+C\.?\s?F\.?\s?R\.?\s*(?:§|Part|pt\.)?\s*\d+[\w.\-()]*"),
+    re.compile(r"\bPub(?:lic)?\.?\s+L(?:aw)?\.?\s+(?:No\.\s+)?\d+[-–]\d+"),
+    re.compile(r"\b(?:[A-Z][a-z]*\.?\s+){1,4}(?:Code|Stat\.?|Statutes|Act)\s*§+\s*\d+[\w.\-()]*"),
+    re.compile(r"§§?\s*\d+[\w.\-()]*"),
+]
+
 
 class AuditDecision(BaseModel):
     passed: bool = Field(
@@ -23,14 +38,40 @@ class AuditDecision(BaseModel):
     )
 
 
-def search_live_evidence(query: str) -> str:
-    """Fetches grounded snippets from the live web."""
+def extract_statutory_citations(text: str) -> list:
+    """Pulls statutory/regulatory citations out of source text, de-duplicated in order."""
+    found = []
+    for pattern in STATUTE_PATTERNS:
+        for match in pattern.finditer(text or ""):
+            citation = " ".join(match.group(0).split()).rstrip(".,;:")
+            if citation and not any(citation in existing for existing in found):
+                found.append(citation)
+    return found
+
+
+def search_live_evidence(query: str) -> tuple:
+    """Fetches grounded snippets from the live web.
+
+    Returns (evidence_text, sources) where sources is a list of
+    {"title", "url", "citations"} dicts taken directly from Tavily results.
+    """
     results = tavily.search(query=query[:400], search_depth="advanced", max_results=5)
+    raw_results = results.get("results", [])
     snippets = [
         f"SOURCE ({r['url']}):\n{r['content']}"
-        for r in results.get("results", [])
+        for r in raw_results
     ]
-    return "\n\n---\n\n".join(snippets)
+    sources = [
+        {
+            "title": (r.get("title") or "").strip() or "Untitled source",
+            "url": r.get("url", ""),
+            "citations": extract_statutory_citations(
+                f"{r.get('title') or ''}\n{r.get('content') or ''}"
+            ),
+        }
+        for r in raw_results
+    ]
+    return "\n\n---\n\n".join(snippets), sources
 
 
 def draft_with_gemini(messages: list) -> str:
@@ -43,11 +84,21 @@ def draft_with_gemini(messages: list) -> str:
     ).choices[0].message.content
 
 
-def generate_verified_response(user_request: str, max_retries: int = 2) -> str:
-    evidence = search_live_evidence(user_request)
+def generate_verified_response(user_request: str, max_retries: int = 2) -> dict:
+    """Runs the Tavily -> Gemini draft -> Claude audit loop.
+
+    Returns {"answer", "status", "sources"}. Status is VERIFIED only when the
+    Claude audit passed; it is NEEDS REVIEW when sources are missing or the
+    audit never passed (unsupported or conflicting claims).
+    """
+    evidence, sources = search_live_evidence(user_request)
 
     if not evidence.strip():
-        return "No reliable external sources were found to verify this request."
+        return {
+            "answer": "No reliable external sources were found to verify this request.",
+            "status": STATUS_NEEDS_REVIEW,
+            "sources": sources,
+        }
 
     draft_messages = [
         {
@@ -90,7 +141,7 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> str:
 
         decision = json.loads(audit_raw)
         if decision["passed"]:
-            return draft
+            return {"answer": draft, "status": STATUS_VERIFIED, "sources": sources}
 
         draft_messages.append({"role": "assistant", "content": draft})
         draft_messages.append(
@@ -107,7 +158,33 @@ def generate_verified_response(user_request: str, max_retries: int = 2) -> str:
 
         draft = draft_with_gemini(draft_messages)
 
-    return draft
+    # The final rewrite was never confirmed by the audit.
+    return {"answer": draft, "status": STATUS_NEEDS_REVIEW, "sources": sources}
+
+
+def format_sources(sources: list) -> str:
+    if not sources:
+        return "- None returned by Tavily."
+    lines = []
+    for s in sources:
+        line = f"- [{s['title']}]({s['url']}) — {s['url']}"
+        if s["citations"]:
+            line += f"\n  - Statutory citations: {'; '.join(s['citations'])}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def build_markdown(query: str, result: dict) -> str:
+    timestamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    header = "\n".join(
+        [
+            f"1. **Verification Status:** {result['status']}",
+            f"2. **Audited Query:** {query}",
+            f"3. **Timestamp (UTC):** {timestamp}",
+            "4. **Primary Sources & URLs:**",
+        ]
+    )
+    return f"{header}\n\n{format_sources(result['sources'])}\n\n---\n\n{result['answer'].strip()}\n"
 
 
 if __name__ == "__main__":
@@ -115,8 +192,8 @@ if __name__ == "__main__":
     if not request_text:
         raise ValueError("inbox/request.txt is empty.")
 
-    verified_output = generate_verified_response(request_text)
+    result = generate_verified_response(request_text)
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    OUTPUT_FILE.write_text(verified_output + "\n", encoding="utf-8")
-    print("Verification complete. Saved clean output to verified-answers/latest.md")
+    OUTPUT_FILE.write_text(build_markdown(request_text, result), encoding="utf-8")
+    print(f"Verification complete ({result['status']}). Saved output to verified-answers/latest.md")
