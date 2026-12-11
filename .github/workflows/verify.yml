@@ -1,1 +1,41 @@
+name: Run Silent Truth Agent
 
+on:
+  push:
+    paths:
+      - "inbox/request.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Gemini + Claude Verification Loop
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+        run: python clean_truth_agent.py
+
+      - name: Commit verified answer
+        run: |
+          git config user.name "Truth-Checker Agent"
+          git config user.email "actions@github.com"
+          git add verified-answers/latest.md
+          git diff --staged --quiet || git commit -m "Update verified answer"
+          git push
