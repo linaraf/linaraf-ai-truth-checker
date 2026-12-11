@@ -1,9 +1,21 @@
-Under federal regulations at 8 CFR 274a.2(b)(2), specifically 8 CFR 274a.2(b)(2)(i)(A), as well as 8 U.S.C. 1324a(b)(3) and guidance from the U.S. Citizenship and Immigration Services (USCIS) Handbook for Employers, M-274, employers must adhere to the following Form I-9 retention rules for all employees hired after November 6, 1986.
+1. **Verification Status:** VERIFIED
+2. **Audited Query:** What is the current federal statutory civil penalty range (minimum and maximum per violation, as adjusted for inflation) for Form I-9 paperwork violations? Cite 8 U.S.C. 1324a(e)(5), 8 CFR 274a.10, and the most recent DOJ/DHS civil monetary penalty inflation adjustment (28 CFR 85.5 / 8 CFR 280.53).
+3. **Timestamp (UTC):** 2026-12-11T02:13:50Z
+4. **Primary Sources & URLs:**
 
-For current employees, employers must keep a completed Form I-9 for as long as the individual works for them. According to the USCIS Handbook for Employers, M-274, employers must never dispose of a current employee's Form I-9 or the copies made of their documents, and should only calculate how much longer to keep the form once the employee stops working for them.
+- [Myers Immigration Law](https://myersimmigration.com/i-9-fine-reduction) — https://myersimmigration.com/i-9-fine-reduction
+  - Statutory citations: 8 C.F.R. § 274a.10
+- [Form I-9 Enforcement Update: ICE's New Framework for Assessing Substantive Violations and Technical Errors | Masuda Funai](https://www.masudafunai.com/articles/form-i-9-enforcement-update-ices-new-framework-for-assessing-substantive-violations-and-technical-errors) — https://www.masudafunai.com/articles/form-i-9-enforcement-update-ices-new-framework-for-assessing-substantive-violations-and-technical-errors
+  - Statutory citations: 8 U.S.C. § 1324a(e)(5); 8 C.F.R. § 274a.10(b)(ii)(A); 8 C.F.R. § 274a.10(b)(ii)(B-C)
+- [New ICE I-9 Penalty Rules Impact Employers | Whiteford](https://www.whitefordlaw.com/news-events/employment-law-update-ice-significantly-modifies-i-9-penalties) — https://www.whitefordlaw.com/news-events/employment-law-update-ice-significantly-modifies-i-9-penalties
+  - Statutory citations: 8 C.F.R. § 274a.10(b)(2)
+- [I-9 Compliance Software: What Errors It Prevents (2026)](https://www.i-9intelligence.com/articles/mitigating-risk-i-9-compliance-software-what-every-employer-should-know) — https://www.i-9intelligence.com/articles/mitigating-risk-i-9-compliance-software-what-every-employer-should-know
+  - Statutory citations: 8 U.S.C. 1324a(e)(5); 8 U.S.C. 1324a(e)(4)(A)(i); 8 U.S.C. 1324a(e)(4)(A)(ii); 8 U.S.C. 1324a(e)(4)(A)(iii); 28 CFR 85.5
+- [I-9 Penalty Amounts 2026: $288 to $28,619 Per Violation](https://www.i-9intelligence.com/articles/i-9-penalties-2026) — https://www.i-9intelligence.com/articles/i-9-penalties-2026
+  - Statutory citations: 8 CFR § 274a.10
 
-For terminated employees, employers must retain the Form I-9 for three years after the date of hire, or one year after the date employment ends, whichever date is later. This requirement applies even if an employee ends employment shortly after the date of hire.
+---
 
-To determine the retention date once employment ends, employers add three years to the date of hire and one year to the last day of employment, keeping the form until the later of the two dates. As a practical working rule in the USCIS Handbook for Employers, M-274, if an employee worked for less than two years, the employer keeps the form for three years after the date entered in the First Day of Employment field; if an employee worked for more than two years, the employer keeps the form for one year after the date the employee stops working for them.
+The current civil penalty range for Form I-9 paperwork violations, as adjusted for inflation, is a minimum of **$288** and a maximum of **$2,861** per violation or form.
 
-The same retention clock applies regardless of whether the Form I-9 is stored on paper, microform, microfilm, microfiche, or electronically. Forms may be stored on site or off site, provided they can be produced within three business days. Under Section 10 of the USCIS Handbook for Employers, M-274, employers must retain only the pages on which the employer and employee wrote, along with any copies of documents. Employers should never mail Form I-9s to USCIS or ICE.
+Under the statutory framework of **8 U.S.C. § 1324a(e)(5)**, civil penalties are assessed for paperwork violations. These amounts are periodically adjusted for inflation by the Department of Homeland Security and the Department of Justice pursuant to the Federal Civil Penalties Inflation Adjustment Act, as codified and reflected in **8 C.F.R. § 274a.10** (including **8 C.F.R. § 274a.10(b)(2)**) and the civil penalty schedule in **28 CFR 85.5**.
